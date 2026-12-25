@@ -1,0 +1,16 @@
+# One RSS URL per line. Lines starting with # are ignored.
+# Broken/dead feeds are skipped automatically (see the Actions log: "[feed]   0 entries").
+
+# Google News: English-language iGaming business news
+https://news.google.com/rss/search?q=iGaming+when:1d&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=%22online+gambling%22+regulation+when:1d&hl=en-US&gl=US&ceid=US:en
+https://news.google.com/rss/search?q=%22online+casino%22+OR+%22sports+betting%22+license+OR+acquisition+when:1d&hl=en-US&gl=US&ceid=US:en
+
+# Industry media
+https://igamingbusiness.com/feed/
+https://www.sbcnews.co.uk/feed/
+https://www.gamblinginsider.com/rss
+https://calvinayre.com/feed/
+https://www.yogonet.com/international/rss/
+https://www.casinobeats.com/feed/
+https://www.legalsportsreport.com/feed/
