@@ -6,7 +6,7 @@
 3. твит + ссылка на источник публикуются в X **через Buffer** (сразу, режим shareNow). Запасной вариант — напрямую через X API;
 4. ссылка запоминается в `posted.json`, чтобы не повторяться.
 
-Стоимость: GitHub Actions — $0; Claude — ~$0.5–1/мес; Buffer — бесплатный план.
+Стоимость: GitHub Actions — $0; Claude — ~$1–3/мес на Opus 5.6 (или ~$0.05/мес на Haiku 5.5); Buffer — бесплатный план.
 
 ---
 
@@ -62,6 +62,16 @@
 | `BUFFER_API_KEY` | ключ Buffer из шага 3 |
 | `BUFFER_CHANNEL_ID` | *необязательно.* Нужен, только если в Buffer подключено несколько X-аккаунтов: бот напишет в логе список id — вставьте нужный |
 
+**Ключ LiteLLM вместо ключа Anthropic (необязательно):**
+
+| Имя | Значение |
+|---|---|
+| `ANTHROPIC_API_KEY` | ключ LiteLLM (`sk-...`) |
+| `ANTHROPIC_BASE_URL` | адрес прокси LiteLLM, например `https://litellm.example.com` (без `/v1/messages`) |
+
+Если имя модели в LiteLLM отличается от `claude-opus-5-6`, задайте его в переменной `CLAUDE_MODEL`
+(вкладка **Variables**). Без `ANTHROPIC_BASE_URL` бот ходит напрямую в Anthropic.
+
 **Вариант X API (запасной)** — вместо `BUFFER_API_KEY` четыре секрета: `X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_TOKEN_SECRET`.
 Если задан `BUFFER_API_KEY`, бот всегда публикует через Buffer.
 
@@ -87,7 +97,8 @@
 - **Изменить время**: строка `cron` в `.github/workflows/daily-tweet.yml` (время в UTC). GitHub может запускать с задержкой до 15–30 минут — это нормально.
 - **Добавить/убрать источники**: правьте `feeds.txt`. В логе видно, сколько записей дала каждая лента; ленты с `0 entries` можно удалить.
 - **Изменить тон/правила**: `SYSTEM_PROMPT` в `bot.py`.
-- **Дешевле**: добавьте в секреты/env `CLAUDE_MODEL=claude-haiku-5-5` (качество текста будет проще).
+- **Дешевле**: Settings → Secrets and variables → Actions → вкладка **Variables** → New repository variable:
+  имя `CLAUDE_MODEL`, значение `claude-haiku-5-5` (качество текста будет проще). Удалите переменную, чтобы вернуть Opus.
 - **Ошибки**: GitHub пришлёт письмо, если запуск упал. Частые причины (Buffer):
   - `Buffer HTTP 401` — неверный/отозванный ключ Buffer → создайте новый и обновите секрет;
   - `No X (twitter) channel connected` / `X rejected the post` — переподключите X в Buffer (Channels → Reconnect);

@@ -6,7 +6,9 @@ story and writes an opinionated, X-policy-compliant tweet -> post via X API v2
 -> remember what was posted (posted.json) to avoid duplicates.
 
 Env vars (set as GitHub Secrets):
-  ANTHROPIC_API_KEY
+  ANTHROPIC_API_KEY  -> Anthropic API key, or a LiteLLM key when ANTHROPIC_BASE_URL is set
+  ANTHROPIC_BASE_URL -> optional. Custom endpoint, e.g. a LiteLLM proxy (https://litellm.example.com).
+                        Empty = Anthropic API directly.
   Publishing - one of:
     BUFFER_API_KEY [+ optional BUFFER_CHANNEL_ID]          -> post via Buffer (preferred if set)
     X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET -> post via X API directly
@@ -33,6 +35,12 @@ FEEDS_FILE = ROOT / "feeds.txt"
 POSTED_FILE = ROOT / "posted.json"
 
 MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-opus-5-6"
+ANTHROPIC_DEFAULT_URL = "https://api.anthropic.com"
+# Empty secret -> empty string in Actions, so normalise it here instead of letting the SDK see "".
+BASE_URL = os.environ.get("ANTHROPIC_BASE_URL", "").strip().rstrip("/") or ANTHROPIC_DEFAULT_URL
+# The SDK appends /v1/messages itself, so a URL copied as ".../v1" would become /v1/v1/messages.
+BASE_URL = re.sub(r"/v1$", "", BASE_URL)
+VIA_PROXY = BASE_URL != ANTHROPIC_DEFAULT_URL
 DRY_RUN = os.environ.get("DRY_RUN", "").strip() in ("1", "true", "yes")
 MAX_AGE_HOURS = 36
 MAX_CANDIDATES = 40
@@ -139,8 +147,33 @@ TWEET_SCHEMA = {
 }
 
 
+def make_client() -> anthropic.Anthropic:
+    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    if not key:
+        raise SystemExit("ANTHROPIC_API_KEY is not set (Anthropic key or LiteLLM key).")
+    if not VIA_PROXY:
+        return anthropic.Anthropic(api_key=key, base_url=BASE_URL)
+    # LiteLLM accepts its key as "Authorization: Bearer" (and as x-api-key) - send both.
+    return anthropic.Anthropic(
+        api_key=key,
+        base_url=BASE_URL,
+        default_headers={"Authorization": f"Bearer {key}"},
+    )
+
+
+def parse_json_reply(text: str) -> dict:
+    """Structured output gives pure JSON; via a proxy/other model it may be wrapped in prose or ```json."""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        m = re.search(r"\{.*\}", text, re.S)
+        if not m:
+            raise
+        return json.loads(m.group(0))
+
+
 def ask_claude(candidates: list[dict], previous: list[str], feedback: str = "") -> dict:
-    client = anthropic.Anthropic()
+    client = make_client()
     lines = []
     for i, c in enumerate(candidates):
         when = datetime.fromtimestamp(c["ts"], tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -159,6 +192,7 @@ Task: choose ONE story (by index) and write the tweet text.
 - Format: the news in one punchy sentence, then your opinionated take. Optionally 1-2 hashtags at the end.
 - reason: one short sentence on why this story was chosen.
 - If nothing is worth posting: skip=true, chosen_index=-1, tweet_text="".
+- Reply with a single JSON object with keys skip, chosen_index, reason, tweet_text - nothing else.
 {feedback}"""
 
     params = dict(
@@ -171,17 +205,27 @@ Task: choose ONE story (by index) and write the tweet text.
             "format": {"type": "json_schema", "schema": TWEET_SCHEMA},
         },
     )
-    if MODEL.startswith(("claude-opus-5", "claude-sonnet-5", "claude-fable-5")):
-        # Server-side fallback to another model if a safety classifier declines.
-        # Not available for Haiku - there a refusal just skips the day.
-        params["betas"] = ["server-side-fallback-2026-07-01"]
-        params["fallbacks"] = "default"
-    response = client.beta.messages.create(**params)
+    if VIA_PROXY:
+        # A LiteLLM proxy may not forward beta features, so only the plain Messages API is used.
+        try:
+            response = client.messages.create(**params)
+        except anthropic.BadRequestError as e:
+            # Proxy / backend model may not support output_config - fall back to prompt-only JSON.
+            print(f"[proxy] output_config rejected ({e.status_code}), retrying without it")
+            params.pop("output_config")
+            response = client.messages.create(**params)
+    else:
+        if MODEL.startswith(("claude-opus-5", "claude-sonnet-5", "claude-fable-5")):
+            # Server-side fallback to another model if a safety classifier declines.
+            # Not available for Haiku - there a refusal just skips the day.
+            params["betas"] = ["server-side-fallback-2026-07-01"]
+            params["fallbacks"] = "default"
+        response = client.beta.messages.create(**params)
 
     if response.stop_reason != "end_turn":
         raise RuntimeError(f"Claude returned no usable output: stop_reason={response.stop_reason}")
     text = next(b.text for b in reversed(response.content) if b.type == "text")
-    return json.loads(text)
+    return parse_json_reply(text)
 
 
 # ---------------------------------------------------------------- publishing
@@ -297,6 +341,7 @@ def main() -> int:
     # Check Buffer credentials/channel first, so a bad key fails before spending on Claude.
     channel_id = buffer_channel_id() if use_buffer() else None
     print(f"Publisher: {'Buffer' if channel_id else 'X API'}")
+    print(f"LLM: {MODEL} via {'proxy ' + BASE_URL if VIA_PROXY else 'Anthropic API'}")
 
     posted = load_posted()
     candidates = collect_candidates(posted)
