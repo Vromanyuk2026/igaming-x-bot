@@ -32,7 +32,7 @@ ROOT = Path(__file__).parent
 FEEDS_FILE = ROOT / "feeds.txt"
 POSTED_FILE = ROOT / "posted.json"
 
-MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-6")
+MODEL = os.environ.get("CLAUDE_MODEL", "").strip() or "claude-opus-5-6"
 DRY_RUN = os.environ.get("DRY_RUN", "").strip() in ("1", "true", "yes")
 MAX_AGE_HOURS = 36
 MAX_CANDIDATES = 40
@@ -161,7 +161,7 @@ Task: choose ONE story (by index) and write the tweet text.
 - If nothing is worth posting: skip=true, chosen_index=-1, tweet_text="".
 {feedback}"""
 
-    response = client.beta.messages.create(
+    params = dict(
         model=MODEL,
         max_tokens=16000,
         system=SYSTEM_PROMPT,
@@ -170,10 +170,13 @@ Task: choose ONE story (by index) and write the tweet text.
             "effort": "medium",
             "format": {"type": "json_schema", "schema": TWEET_SCHEMA},
         },
-        # Server-side fallback to another model if a safety classifier declines.
-        betas=["server-side-fallback-2026-07-01"],
-        fallbacks="default",
     )
+    if MODEL.startswith(("claude-opus-5", "claude-sonnet-5", "claude-fable-5")):
+        # Server-side fallback to another model if a safety classifier declines.
+        # Not available for Haiku - there a refusal just skips the day.
+        params["betas"] = ["server-side-fallback-2026-07-01"]
+        params["fallbacks"] = "default"
+    response = client.beta.messages.create(**params)
 
     if response.stop_reason != "end_turn":
         raise RuntimeError(f"Claude returned no usable output: stop_reason={response.stop_reason}")
